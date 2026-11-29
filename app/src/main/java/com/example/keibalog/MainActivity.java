@@ -11,11 +11,9 @@ import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.ArrayAdapter;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -38,10 +36,6 @@ public class MainActivity extends Activity {
     private static final int LINE = 0xFF5A5A5A;
     private static final int PLUS = 0xFF8FD3A8;
     private static final int MINUS = 0xFFE57373;
-
-    private static final String[] TYPES = {
-            "単勝", "複勝", "枠連", "馬連", "ワイド", "馬単", "3連複", "3連単", "WIN5", "その他"
-    };
 
     private SharedPreferences prefs;
     private JSONArray races;
@@ -211,14 +205,18 @@ public class MainActivity extends Activity {
             JSONObject o = races.optJSONObject(i);
             if (o != null && key.equals(o.optString("date"))) list.add(o);
         }
-        Collections.sort(list, (a, b) -> {
-            int c = a.optString("course").compareTo(b.optString("course"));
-            if (c != 0) return c;
-            c = Integer.compare(a.optInt("race"), b.optInt("race"));
-            if (c != 0) return c;
-            return Long.compare(a.optLong("id"), b.optLong("id"));
-        });
+        Collections.sort(list, (a, b) -> Long.compare(a.optLong("id"), b.optLong("id")));
         return list;
+    }
+
+    private static String nameOf(JSONObject o) {
+        String n = o.optString("name");
+        if (!n.isEmpty()) return n;
+        // older records
+        String c = o.optString("course");
+        int r = o.optInt("race");
+        String s = (c + (r > 0 ? " " + r + "R" : "")).trim();
+        return s.isEmpty() ? "RACE" : s;
     }
 
     private void refresh() {
@@ -236,7 +234,7 @@ public class MainActivity extends Activity {
         profitText.setText(signed(profit));
         profitText.setTextColor(day.isEmpty() ? SUB : profitColor(profit));
         String rate = bet > 0 ? Math.round(ret * 100.0 / bet) + "%" : "-";
-        detailText.setText("BET " + yen(bet) + "   RETURN " + yen(ret) + "   " + rate);
+        detailText.setText("IN " + yen(bet) + "   OUT " + yen(ret) + "   " + rate);
 
         long tBet = 0, tRet = 0;
         for (int i = 0; i < races.length(); i++) {
@@ -250,7 +248,7 @@ public class MainActivity extends Activity {
         listLayout.removeAllViews();
         if (day.isEmpty()) {
             TextView empty = text("NO RACE", 12, LINE, 0.3f);
-            empty.setPadding(dp(56), dp(24), 0, 0);
+            empty.setPadding(0, dp(24), 0, 0);
             listLayout.addView(empty);
             return;
         }
@@ -265,41 +263,25 @@ public class MainActivity extends Activity {
         r.setGravity(Gravity.CENTER_VERTICAL);
         r.setPadding(0, dp(20), 0, dp(14));
 
-        TextView no = text(o.optInt("race") > 0 ? o.optInt("race") + "R" : "-", 18, FG, 0);
-        no.setLayoutParams(new LinearLayout.LayoutParams(dp(56), ViewGroup.LayoutParams.WRAP_CONTENT));
-        r.addView(no);
+        LinearLayout left = new LinearLayout(this);
+        left.setOrientation(LinearLayout.VERTICAL);
+        left.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        left.addView(text(nameOf(o), 16, FG, 0.05f));
 
-        LinearLayout mid = new LinearLayout(this);
-        mid.setOrientation(LinearLayout.VERTICAL);
-        mid.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        String head = o.optString("course");
-        String type = o.optString("type");
-        mid.addView(text((head.isEmpty() ? "" : head + "  ") + type, 14, 0xFFCFCFCF, 0.1f));
-        String sub = "BET " + yen(o.optLong("bet"));
-        if (o.optBoolean("settled", true)) sub += "  →  " + yen(o.optLong("payout"));
-        else sub += "  →  未確定";
-        TextView subT = text(sub, 11, SUB, 0.05f);
-        subT.setPadding(0, dp(3), 0, 0);
-        mid.addView(subT);
-        String memo = o.optString("memo");
-        if (!memo.isEmpty()) {
-            TextView m = text(memo, 11, LINE, 0.05f);
-            m.setPadding(0, dp(2), 0, 0);
-            mid.addView(m);
-        }
-        r.addView(mid);
+        boolean settled = o.optBoolean("settled", true);
+        String sub = "IN " + yen(o.optLong("bet")) + "   OUT " + (settled ? yen(o.optLong("payout")) : "-");
+        TextView subT = text(sub, 11, SUB, 0.15f);
+        subT.setPadding(0, dp(4), 0, 0);
+        left.addView(subT);
+        r.addView(left);
 
         long p = o.optLong("payout") - o.optLong("bet");
-        boolean settled = o.optBoolean("settled", true);
-        TextView pt = text(settled ? signed(p) : "…", 16, settled ? profitColor(p) : SUB, 0);
+        TextView pt = text(settled ? signed(p) : "…", 18, settled ? profitColor(p) : SUB, 0);
         pt.setGravity(Gravity.END);
         r.addView(pt);
 
         wrap.addView(r);
-        LinearLayout lw = new LinearLayout(this);
-        lw.setPadding(dp(56), 0, 0, 0);
-        lw.addView(line(LINE));
-        wrap.addView(lw);
+        wrap.addView(line(LINE));
 
         wrap.setOnClickListener(v -> showEditor(o));
         wrap.setOnLongClickListener(v -> {
@@ -342,33 +324,16 @@ public class MainActivity extends Activity {
         form.setPadding(dp(24), dp(4), dp(24), dp(8));
         sv.addView(form);
 
-        int nextRace = 1;
-        for (JSONObject o : racesOfDay()) nextRace = Math.max(nextRace, Math.min(12, o.optInt("race") + 1));
-
-        String course = existing != null ? existing.optString("course") : prefs.getString("lastCourse", "");
-        String raceNo = existing != null ? String.valueOf(existing.optInt("race")) : String.valueOf(nextRace);
+        String name = existing != null ? nameOf(existing) : "";
         String bet = existing != null ? String.valueOf(existing.optLong("bet")) : "";
         String payout = "";
         if (existing != null && existing.optBoolean("settled", true)) payout = String.valueOf(existing.optLong("payout"));
-        String memo = existing != null ? existing.optString("memo") : "";
 
-        EditText eCourse = field(form, "COURSE  競馬場", course, false);
-        EditText eRace = field(form, "RACE  レース番号", raceNo, true);
-
-        TextView tl = text("TYPE  券種", 11, SUB, 0.2f);
-        tl.setPadding(0, dp(14), 0, 0);
-        form.addView(tl);
-        Spinner sp = new Spinner(this);
-        ArrayAdapter<String> ad = new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_dropdown_item, TYPES);
-        sp.setAdapter(ad);
-        String t = existing != null ? existing.optString("type") : prefs.getString("lastType", TYPES[3]);
-        for (int i = 0; i < TYPES.length; i++) if (TYPES[i].equals(t)) sp.setSelection(i);
-        form.addView(sp);
-
-        EditText eBet = field(form, "BET  購入金額", bet, true);
-        EditText ePay = field(form, "RETURN  払戻（未確定なら空欄）", payout, true);
-        EditText eMemo = field(form, "MEMO  買い目など", memo, false);
+        EditText eName = field(form, "RACE  レース名", name, false);
+        eName.setHint("例: 東京11R ジャパンC");
+        eName.setHintTextColor(LINE);
+        EditText eBet = field(form, "IN  入れたお金", bet, true);
+        EditText ePay = field(form, "OUT  返ってきたお金（まだなら空欄）", payout, true);
 
         AlertDialog.Builder b = new AlertDialog.Builder(this)
                 .setTitle(existing == null ? "ADD RACE" : "EDIT RACE")
@@ -382,37 +347,30 @@ public class MainActivity extends Activity {
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             long vBet = parse(eBet);
             long vPay = parse(ePay);
-            long vRace = parse(eRace);
             if (eBet.getText().toString().trim().isEmpty() || vBet < 0) {
-                Toast.makeText(this, "購入金額を入れてください", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "入れたお金を入力してください", Toast.LENGTH_SHORT).show();
                 return;
             }
-            if (vPay < 0 || vRace < 0) {
-                Toast.makeText(this, "数字で入れてください", Toast.LENGTH_SHORT).show();
+            if (vPay < 0) {
+                Toast.makeText(this, "数字で入力してください", Toast.LENGTH_SHORT).show();
                 return;
             }
             boolean settled = !ePay.getText().toString().trim().isEmpty();
-            String c = eCourse.getText().toString().trim();
-            String type = TYPES[sp.getSelectedItemPosition()];
             try {
                 JSONObject o = existing != null ? existing : new JSONObject();
                 if (existing == null) {
                     o.put("id", System.currentTimeMillis());
                     o.put("date", dateKey());
                 }
-                o.put("course", c);
-                o.put("race", (int) vRace);
-                o.put("type", type);
+                o.put("name", eName.getText().toString().trim());
                 o.put("bet", vBet);
                 o.put("payout", settled ? vPay : 0);
                 o.put("settled", settled);
-                o.put("memo", eMemo.getText().toString().trim());
                 if (existing == null) races.put(o);
             } catch (JSONException ex) {
                 Toast.makeText(this, "保存できませんでした", Toast.LENGTH_SHORT).show();
                 return;
             }
-            prefs.edit().putString("lastCourse", c).putString("lastType", type).apply();
             save();
             refresh();
             dialog.dismiss();
@@ -421,7 +379,7 @@ public class MainActivity extends Activity {
 
     private void confirmDelete(JSONObject o) {
         new AlertDialog.Builder(this)
-                .setMessage(o.optInt("race") + "R " + o.optString("type") + " を削除しますか？")
+                .setMessage(nameOf(o) + " を削除しますか？")
                 .setPositiveButton("削除", (d, w) -> {
                     long id = o.optLong("id");
                     for (int i = 0; i < races.length(); i++) {
